@@ -19,6 +19,63 @@
         "package.json"
       ],
       "allowedVersions": ">=8.57.1 <9.0.0"
+    },
+    {
+      "description": "Homey apps run on Node.js 22 since firmware 12.9.0; keep Node types on the supported major.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@types/node"
+      ],
+      "matchFileNames": [
+        "package.json"
+      ],
+      "allowedVersions": ">=22.0.0 <23.0.0"
+    },
+    {
+      "description": "Node-specific TypeScript bases are runtime targets, not replaceable packages; migrate deliberately with the Homey runtime.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@tsconfig/node22"
+      ],
+      "matchUpdateTypes": [
+        "replacement"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep the Homey SDK v3 declaration package within the reviewed 1.x line and review Node type/base changes together.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "homey-apps-sdk-v3-types",
+        "@types/homey"
+      ],
+      "matchFileNames": [
+        "package.json"
+      ],
+      "allowedVersions": ">=1.0.0 <2.0.0"
+    },
+    {
+      "description": "Review Homey runtime type tooling together.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@tsconfig/node22",
+        "@types/node",
+        "homey-apps-sdk-v3-types",
+        "@types/homey"
+      ],
+      "matchFileNames": [
+        "package.json"
+      ],
+      "groupName": "Homey Node 22 tooling",
+      "automerge": false
     }
   ]
 }
