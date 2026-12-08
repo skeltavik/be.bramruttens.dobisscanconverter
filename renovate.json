@@ -21,12 +21,13 @@
       "allowedVersions": ">=8.57.1 <9.0.0"
     },
     {
-      "description": "Homey apps run on Node.js 22 since firmware 12.9.0; keep Node types on the supported major.",
+      "description": "Homey apps run on Node.js 22 since firmware 12.9.0; keep Node types and the TypeScript base on the supported major.",
       "matchManagers": [
         "npm"
       ],
       "matchPackageNames": [
-        "@types/node"
+        "@types/node",
+        "@tsconfig/node22"
       ],
       "matchFileNames": [
         "package.json"
@@ -34,10 +35,7 @@
       "allowedVersions": ">=22.0.0 <23.0.0"
     },
     {
-      "description": "Node-specific TypeScript bases are runtime targets, not replaceable packages; migrate deliberately with the Homey runtime.",
-      "matchManagers": [
-        "npm"
-      ],
+      "description": "Node-specific TypeScript bases are runtime targets, not replaceable packages; block replacements across all managers.",
       "matchPackageNames": [
         "@tsconfig/node22"
       ],
@@ -76,6 +74,29 @@
       ],
       "groupName": "Homey Node 22 tooling",
       "automerge": false
+    },
+    {
+      "description": "The inherited TSConfig regex manager only changes the major in extends; keep that runtime target fixed while npm manages Node 22 package updates.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "@tsconfig/node22"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Run Homey compatibility CI on Node 22; match the dependency name, not the actions/node-versions lookup package.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "matchFileNames": [
+        ".github/workflows/ci.yml"
+      ],
+      "allowedVersions": ">=22.0.0 <23.0.0"
     }
   ]
 }
