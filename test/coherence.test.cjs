@@ -19,6 +19,12 @@ function requireRule(rules, expected, label) {
   assert.ok(rules.some(({ description, ...rule }) => isDeepStrictEqual(rule, expected)), label);
 }
 
+function withWorkflowNode(workflow, version) {
+  const pattern = /^([ \t]*node-version:[ \t]*)([^#\r\n]+?)([ \t]*(?:#.*)?)$/gm;
+  assert.equal([...workflow.matchAll(pattern)].length, 1, 'Expected one CI node-version fixture');
+  return workflow.replace(pattern, (_, prefix, _current, suffix) => prefix + version + suffix);
+}
+
 function checkWorkflow(workflow, runtime) {
   assert.match(runtime, /^22\./, 'Tests must execute on Homey Node 22');
   const versions = [...workflow.matchAll(/^[ \t]*node-version:[ \t]*([^#\r\n]+?)[ \t]*(?:#.*)?$/gm)];
@@ -118,8 +124,12 @@ test('rejects PR #56 Node 24 TSConfig-only replacement', () => {
 
 test('rejects PR #46 Node 26 CI-only update', () => {
   const c = config();
-  c.workflow = c.workflow.replace("node-version: '22.x'", "node-version: '26.x'");
-  assert.throws(() => check(c), /CI node-version must stay on Node 22/);
+  for (const supported of ["'22.x'", "'22.22.0'", '"22.22.0"', '22.22.0']) {
+    c.workflow = withWorkflowNode(c.workflow, supported);
+    check(c);
+    assert.throws(() => check({ ...c, workflow: withWorkflowNode(c.workflow, "'26.x'") }),
+      /CI node-version must stay on Node 22/);
+  }
 });
 
 test('rejects actual execution on Node 24 even with a Node 22 workflow', () => {
@@ -135,7 +145,7 @@ test('accepts PR #57 Node 22 TSConfig lockfile update and a Node 22 CI patch', (
   base.resolved = 'https://registry.npmjs.org/@tsconfig/node22/-/node22-22.0.7.tgz';
   base.integrity = 'sha512-xnYM5q+HTeLm+jRBIB7Mu61OyOmNpgzPmJuhwPODSyITDPIWVK2TXxn/+O5fJ4n/P0u/gPsgSyPw/Dl3Cz/L4g==';
   check(c);
-  c.workflow = c.workflow.replace("node-version: '22.x'", "node-version: '22.22.0'");
+  c.workflow = withWorkflowNode(c.workflow, "'22.22.0'");
   c.pkg.devDependencies['@tsconfig/node22'] = '^22.0.7';
   c.lock.packages[''].devDependencies['@tsconfig/node22'] = '^22.0.7';
   check(c);
