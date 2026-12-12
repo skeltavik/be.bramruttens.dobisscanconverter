@@ -3,17 +3,41 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 
-const read = (file) => JSON.parse(readFileSync(join(__dirname, '..', file), 'utf8'));
+const readText = (file) => readFileSync(join(__dirname, '..', file), 'utf8');
+const read = (file) => JSON.parse(readText(file));
 const config = () => ({
   pkg: read('package.json'), lock: read('package-lock.json'),
   ts: read('tsconfig.json'), manifest: read('.homeycompose/app.json'),
   generated: read('app.json'), renovate: read('renovate.json'),
+  workflow: readText('.github/workflows/ci.yml'), runtime: process.versions.node,
 });
 
-function check({ pkg, lock, ts, manifest, generated, renovate }) {
+// Only compare the exact selectors and settings of each required local rule.
+// This is a contract test, not a reimplementation of Renovate's preset engine.
+function requireRule(rules, expected, label) {
+  const { isDeepStrictEqual } = require('node:util');
+  assert.ok(rules.some(({ description, ...rule }) => isDeepStrictEqual(rule, expected)), label);
+}
+
+function withWorkflowNode(workflow, version) {
+  const pattern = /^([ \t]*node-version:[ \t]*)([^#\r\n]+?)([ \t]*(?:#.*)?)$/gm;
+  assert.equal([...workflow.matchAll(pattern)].length, 1, 'Expected one CI node-version fixture');
+  return workflow.replace(pattern, (_, prefix, _current, suffix) => prefix + version + suffix);
+}
+
+function checkWorkflow(workflow, runtime) {
+  assert.match(runtime, /^22\./, 'Tests must execute on Homey Node 22');
+  const versions = [...workflow.matchAll(/^[ \t]*node-version:[ \t]*([^#\r\n]+?)[ \t]*(?:#.*)?$/gm)];
+  assert.equal(versions.length, 1, 'Expected one explicit CI node-version');
+  assert.match(versions[0][1].trim(), /^(['"]?)22(?:\.(?:x|\d+(?:\.(?:x|\d+))?))?\1$/,
+    'CI node-version must stay on Node 22');
+}
+
+function check({ pkg, lock, ts, manifest, generated, renovate, workflow, runtime }) {
+  checkWorkflow(workflow, runtime);
   const dev = pkg.devDependencies;
-  assert.equal(dev['@types/node'], '^22.0.0');
-  assert.equal(dev['@tsconfig/node22'], '^22.0.0');
+  assert.match(dev['@types/node'], /^\^22\.\d+\.\d+$/);
+  assert.match(dev['@tsconfig/node22'], /^\^22\.\d+\.\d+$/);
   assert.equal(dev['@types/homey'], 'npm:homey-apps-sdk-v3-types@^1.0.0');
   assert.equal(ts.extends, '@tsconfig/node22/tsconfig.json');
   assert.deepEqual(lock.packages[''].devDependencies, dev);
@@ -40,8 +64,28 @@ function check({ pkg, lock, ts, manifest, generated, renovate }) {
   assert.match(packages['node_modules/eslint'].version, /^8\./);
   const rules = renovate.packageRules;
   assert.ok(rules.some((r) => r.matchPackageNames?.includes('eslint') && r.allowedVersions === '>=8.57.1 <9.0.0'));
-  assert.ok(rules.some((r) => r.matchPackageNames?.includes('@types/node') && r.allowedVersions === '>=22.0.0 <23.0.0'));
-  assert.ok(rules.some((r) => r.matchPackageNames?.includes('@tsconfig/node22') && r.matchUpdateTypes?.includes('replacement') && r.enabled === false));
+  requireRule(rules, {
+    matchManagers: ['npm'], matchPackageNames: ['@types/node', '@tsconfig/node22'],
+    matchFileNames: ['package.json'], allowedVersions: '>=22.0.0 <23.0.0',
+  }, 'npm Node 22 version restriction');
+  requireRule(rules, {
+    matchPackageNames: ['@tsconfig/node22'], matchUpdateTypes: ['replacement'], enabled: false,
+  }, 'Node base replacement restriction must cover every manager');
+  requireRule(rules, {
+    matchManagers: ['custom.regex'], matchPackageNames: ['@tsconfig/node22'], enabled: false,
+  }, 'TSConfig regex runtime target must not be updated independently');
+  requireRule(rules, {
+    matchManagers: ['github-actions'], matchDepNames: ['node'],
+    matchFileNames: ['.github/workflows/ci.yml'], allowedVersions: '>=22.0.0 <23.0.0',
+  }, 'CI Node 22 version restriction must match depName');
+  requireRule(rules, {
+    matchManagers: ['npm'],
+    matchPackageNames: ['@tsconfig/node22', '@types/node', 'homey-apps-sdk-v3-types', '@types/homey'],
+    matchFileNames: ['package.json'], groupName: 'Homey Node 22 tooling', automerge: false,
+  }, 'Keep npm Node 22 tooling updates grouped for review');
+  assert.equal(renovate.minimumReleaseAge, '2 days');
+  assert.equal(renovate.minimumReleaseAgeBehaviour, 'timestamp-required');
+  assert.equal(renovate.internalChecksFilter, 'strict');
   assert.ok(rules.some((r) => r.matchPackageNames?.includes('homey-apps-sdk-v3-types') && r.allowedVersions === '>=1.0.0 <2.0.0'));
 }
 
@@ -69,4 +113,75 @@ test('rejects removal of the ESLint compatibility rule', () => {
   const c = config();
   c.renovate.packageRules = c.renovate.packageRules.filter((r) => !r.matchPackageNames?.includes('eslint'));
   assert.throws(() => check(c));
+});
+
+// The exact PR #56 change was independent of npm and the lockfile.
+test('rejects PR #56 Node 24 TSConfig-only replacement', () => {
+  const c = config();
+  c.ts.extends = '@tsconfig/node24/tsconfig.json';
+  assert.throws(() => check(c), /node24/);
+});
+
+test('rejects PR #46 Node 26 CI-only update', () => {
+  const c = config();
+  for (const supported of ["'22.x'", "'22.22.0'", '"22.22.0"', '22.22.0']) {
+    c.workflow = withWorkflowNode(c.workflow, supported);
+    check(c);
+    assert.throws(() => check({ ...c, workflow: withWorkflowNode(c.workflow, "'26.x'") }),
+      /CI node-version must stay on Node 22/);
+  }
+});
+
+test('rejects actual execution on Node 24 even with a Node 22 workflow', () => {
+  const c = config();
+  c.runtime = '24.0.0';
+  assert.throws(() => check(c), /Tests must execute on Homey Node 22/);
+});
+
+test('accepts PR #57 Node 22 TSConfig lockfile update and a Node 22 CI patch', () => {
+  const c = config();
+  const base = c.lock.packages['node_modules/@tsconfig/node22'];
+  base.version = '22.0.7';
+  base.resolved = 'https://registry.npmjs.org/@tsconfig/node22/-/node22-22.0.7.tgz';
+  base.integrity = 'sha512-xnYM5q+HTeLm+jRBIB7Mu61OyOmNpgzPmJuhwPODSyITDPIWVK2TXxn/+O5fJ4n/P0u/gPsgSyPw/Dl3Cz/L4g==';
+  check(c);
+  c.workflow = withWorkflowNode(c.workflow, "'22.22.0'");
+  c.pkg.devDependencies['@tsconfig/node22'] = '^22.0.7';
+  c.lock.packages[''].devDependencies['@tsconfig/node22'] = '^22.0.7';
+  check(c);
+});
+
+test('rejects reinstating the npm-only replacement restriction', () => {
+  const c = config();
+  c.renovate.packageRules.find((r) => r.matchUpdateTypes?.includes('replacement')).matchManagers = ['npm'];
+  assert.throws(() => check(c), /replacement restriction must cover every manager/);
+});
+
+test('rejects loss of the custom regex restriction', () => {
+  const c = config();
+  c.renovate.packageRules = c.renovate.packageRules.filter((r) => !r.matchManagers?.includes('custom.regex'));
+  assert.throws(() => check(c), /regex runtime target/);
+});
+
+test('rejects a CI restriction matching the wrong lookup package instead of depName', () => {
+  const c = config();
+  const rule = c.renovate.packageRules.find((r) => r.matchManagers?.includes('github-actions'));
+  delete rule.matchDepNames;
+  rule.matchPackageNames = ['node'];
+  assert.throws(() => check(c), /CI Node 22 version restriction/);
+});
+
+test('rejects allowing the Node 24 major in npm tooling', () => {
+  const c = config();
+  c.renovate.packageRules.find((r) => r.matchPackageNames?.includes('@types/node') && r.allowedVersions).allowedVersions = '>=22.0.0 <25.0.0';
+  assert.throws(() => check(c), /npm Node 22 version restriction/);
+});
+
+test('rejects disabling the npm tooling group or weakening the release age', () => {
+  const c = config();
+  c.renovate.packageRules.find((r) => r.groupName === 'Homey Node 22 tooling').enabled = false;
+  assert.throws(() => check(c), /grouped for review/);
+  const d = config();
+  d.renovate.minimumReleaseAge = '0 days';
+  assert.throws(() => check(d), /2 days/);
 });
