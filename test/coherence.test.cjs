@@ -36,13 +36,21 @@ function checkWorkflow(workflow, runtime) {
 function check({ pkg, lock, ts, manifest, generated, renovate, workflow, runtime }) {
   checkWorkflow(workflow, runtime);
   const dev = pkg.devDependencies;
-  assert.match(dev['@types/node'], /^\^22\.\d+\.\d+$/);
-  assert.match(dev['@tsconfig/node22'], /^\^22\.\d+\.\d+$/);
-  assert.equal(dev['@types/homey'], 'npm:homey-apps-sdk-v3-types@^1.0.0');
+  assert.match(dev['@types/node'], /^22\.\d+\.\d+$/, 'Unsupported Node types: exact Node 22 version required');
+  assert.match(dev['@tsconfig/node22'], /^22\.\d+\.\d+$/);
+  assert.match(dev['@types/homey'], /^npm:homey-apps-sdk-v3-types@1\.\d+\.\d+$/);
   assert.equal(ts.extends, '@tsconfig/node22/tsconfig.json');
   assert.deepEqual(lock.packages[''].devDependencies, dev);
   assert.deepEqual(lock.packages[''].dependencies, pkg.dependencies);
   const packages = lock.packages;
+  for (const [name, specifier] of Object.entries({ ...pkg.dependencies, ...dev })) {
+    const entry = packages[`node_modules/${name}`];
+    const locked = specifier.startsWith('npm:') ? `npm:${entry.name}@${entry.version}` : entry.version;
+    assert.equal(specifier, locked, `Direct dependency must match locked exact version: ${name}`);
+  }
+  for (const [path, entry] of Object.entries(packages)) {
+    if (path) assert.match(entry.integrity ?? '', /^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/, `Missing package integrity at ${path}`);
+  }
   for (const [path, entry] of Object.entries(packages)) {
     if (/(^|\/)node_modules\/@types\/node$/.test(path)) {
       assert.match(entry.version, /^22\./, `Unsupported Node types at ${path}`);
@@ -100,12 +108,14 @@ test('rejects a Node 26 tsconfig replacement', () => {
 test('rejects a Node 26 types upgrade', () => {
   const c = config();
   c.lock.packages['node_modules/@types/node'].version = '26.6.11';
+  c.pkg.devDependencies['@types/node'] = '26.6.11';
+  c.lock.packages[''].devDependencies['@types/node'] = '26.6.11';
   assert.throws(() => check(c), /Unsupported Node types/);
 });
 
 test('rejects incompatible nested Homey Node types', () => {
   const c = config();
-  c.lock.packages['node_modules/@types/homey/node_modules/@types/node'] = { version: '14.18.63' };
+  c.lock.packages['node_modules/@types/homey/node_modules/@types/node'] = { version: '14.18.63', integrity: c.lock.packages['node_modules/@types/node'].integrity };
   assert.throws(() => check(c), /Unsupported Node types/);
 });
 
@@ -144,10 +154,9 @@ test('accepts PR #57 Node 22 TSConfig lockfile update and a Node 22 CI patch', (
   base.version = '22.0.7';
   base.resolved = 'https://registry.npmjs.org/@tsconfig/node22/-/node22-22.0.7.tgz';
   base.integrity = 'sha512-xnYM5q+HTeLm+jRBIB7Mu61OyOmNpgzPmJuhwPODSyITDPIWVK2TXxn/+O5fJ4n/P0u/gPsgSyPw/Dl3Cz/L4g==';
-  check(c);
   c.workflow = withWorkflowNode(c.workflow, "'22.22.0'");
-  c.pkg.devDependencies['@tsconfig/node22'] = '^22.0.7';
-  c.lock.packages[''].devDependencies['@tsconfig/node22'] = '^22.0.7';
+  c.pkg.devDependencies['@tsconfig/node22'] = '22.0.7';
+  c.lock.packages[''].devDependencies['@tsconfig/node22'] = '22.0.7';
   check(c);
 });
 
@@ -184,4 +193,17 @@ test('rejects disabling the npm tooling group or weakening the release age', () 
   const d = config();
   d.renovate.minimumReleaseAge = '0 days';
   assert.throws(() => check(d), /2 days/);
+});
+
+test('rejects a matching but ranged direct dependency declaration', () => {
+  const c = config();
+  c.pkg.dependencies.axios = `^${c.lock.packages['node_modules/axios'].version}`;
+  c.lock.packages[''].dependencies.axios = c.pkg.dependencies.axios;
+  assert.throws(() => check(c), /Direct dependency must match locked exact version/);
+});
+
+test('rejects a lockfile dependency without an integrity hash', () => {
+  const c = config();
+  delete c.lock.packages['node_modules/axios'].integrity;
+  assert.throws(() => check(c), /Missing package integrity/);
 });

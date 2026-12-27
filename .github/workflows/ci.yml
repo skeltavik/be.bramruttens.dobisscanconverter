@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22.x'
+          node-version: '22.24.0'
           package-manager-cache: false
       - name: Check Homey runtime and dependency policy before installation
         run: node --test test/coherence.test.cjs
